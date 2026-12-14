@@ -27,7 +27,7 @@ final class CustomPayPlugin extends CMSPlugin implements SubscriberInterface
             return;
         }
 
-        CustomPaymentsFile::ensure(Gateway::TYPE, 'CustomPay', Gateway::class);
+        CustomPaymentsFile::ensure(Gateway::TYPE, 'CustomPay', Gateway::class, 'system/custompay');
     }
 
     public function onAfterRender(): void

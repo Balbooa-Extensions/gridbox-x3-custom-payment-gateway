@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <extension type="plugin" group="system" method="upgrade">
-    <name>Gridbox - CustomPay</name>
+    <name>Gridbox Payment Methods - CustomPay</name>
     <author>Author</author>
     <authorEmail>author@email.com</authorEmail>
     <authorUrl>https://www.domain.com</authorUrl>
-    <creationDate>2026-12</creationDate>
+    <creationDate>2026-12-12</creationDate>
     <copyright>(C) 2026 Author</copyright>
     <license>GNU General Public License version 2 or later</license>
     <version>1.0.0</version>

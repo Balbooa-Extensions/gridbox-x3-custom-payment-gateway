@@ -5,6 +5,8 @@ namespace CustomPay\Plugin\System\CustomPay\Payments;
 
 use Balbooa\Component\Gridbox\Site\Exceptions\PaymentException;
 use Balbooa\Component\Gridbox\Site\Payments\Contracts\BasePayment;
+use Joomla\CMS\Factory;
+use Joomla\Database\DatabaseInterface;
 
 final class CustomPay extends BasePayment
 {
@@ -26,18 +28,26 @@ final class CustomPay extends BasePayment
             'reference'    => (string) $this->order->id,
         ]);
 
-        $response = $this->request($this->apiUrl('/payments'), $payload, [
-            'Content-Type: application/json',
-            'Authorization: Bearer ' . $this->getSettingValue('secret_key'),
-        ]);
+        try {
+            $response = $this->request($this->apiUrl('/payments'), $payload, [
+                'Content-Type: application/json',
+                'Authorization: Bearer ' . $this->getSettingValue('secret_key'),
+            ]);
+        } catch (PaymentException $e) {
+            throw $e;
+        } catch (\Throwable) {
+            throw new PaymentException('CustomPay: payment was not created', 502);
+        }
 
-        if (empty($response->id) || empty($response->checkout_url)) {
+        $id = is_scalar($response->id ?? null) ? trim((string) $response->id) : '';
+        $url = is_string($response->checkout_url ?? null) ? $response->checkout_url : '';
+        if ($id === '' || !$this->isSecureUrl($url)) {
             throw new PaymentException('CustomPay: payment was not created', 502);
         }
 
         // The provider's payment ID is how the webhook finds the order.
-        $this->updateOrderParams((string) $response->id);
-        header('Location: ' . $response->checkout_url);
+        $this->updateOrderParams($id);
+        header('Location: ' . $url);
     }
 
     public function onWebHook(): void
@@ -56,25 +66,34 @@ final class CustomPay extends BasePayment
         }
 
         $event = json_decode($raw);
+        $paymentId = is_scalar($event->payment_id ?? null) ? trim((string) $event->payment_id) : '';
+        if (!is_object($event) || $paymentId === '') {
+            http_response_code(400);
+            return;
+        }
 
         // Ignore gridbox_order_id from the URL; look up the unpaid order by payment ID.
         $this->order = null;
-        $this->getOrderByParams((string) ($event->payment_id ?? ''));
+        $this->getOrderByParams($paymentId);
 
         if (!$this->order) {
             echo 'OK'; // already processed or unknown
             return;
         }
 
-        if ((string) $event->amount !== $this->getOrderAmount()
-            || $event->currency !== $this->currency->code) {
+        $amount = $event->amount ?? null;
+        $currency = is_string($event->currency ?? null) ? strtoupper($event->currency) : '';
+        if (!is_numeric($amount)
+            || number_format((float) $amount, 2, '.', '') !== $this->getOrderAmount()
+            || $currency !== strtoupper($this->currency->code)) {
             http_response_code(400);
             return;
         }
 
-        if ($event->status === 'paid') {
+        $status = is_string($event->status ?? null) ? $event->status : '';
+        if ($status === 'paid') {
             $this->approveOrder($raw);
-        } elseif (in_array($event->status, ['failed', 'cancelled'], true)) {
+        } elseif (in_array($status, ['failed', 'cancelled'], true)) {
             $this->cancelOrder();
         }
 
@@ -84,6 +103,31 @@ final class CustomPay extends BasePayment
     public function onAfterRedirect(): void
     {
         // The webhook sets the status; the buyer's return proves nothing.
+    }
+
+    protected function getOrderIdByParams(string $params): ?int
+    {
+        if ($params === '') {
+            return null;
+        }
+
+        $db = Factory::getContainer()->get(DatabaseInterface::class);
+        $query = $db->getQuery(true)
+            ->select($db->quoteName('o.id'))
+            ->from($db->quoteName('#__gridbox_store_orders', 'o'))
+            ->join('INNER', $db->quoteName('#__gridbox_store_orders_payment', 'p'), 'p.order_id = o.id')
+            ->where($db->quoteName('o.params') . ' = ' . $db->quote($params))
+            ->where($db->quoteName('o.published') . ' = 0')
+            ->where($db->quoteName('p.type') . ' = ' . $db->quote(self::TYPE));
+        $id = $db->setQuery($query, 0, 1)->loadResult();
+
+        return $id ? (int) $id : null;
+    }
+
+    private function isSecureUrl(string $url): bool
+    {
+        return filter_var($url, FILTER_VALIDATE_URL) !== false
+            && strtolower((string) parse_url($url, PHP_URL_SCHEME)) === 'https';
     }
 
     private function apiUrl(string $path): string
